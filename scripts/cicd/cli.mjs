@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 import { manageCaches } from './lib/cache/prune.mjs';
@@ -74,6 +75,7 @@ Usage:
   ./build impact [options]                  Compute affected CI areas from Cargo & platform dependency graph
   ./build release <prepare|publish|...>     Release staging, signing consolidation, OSS mirror & Homebrew sync
   ./build cache <report|prune> [options]    Inspect or enforce the GitHub Actions cache budget
+  ./build status                            Show repository overview (version, branch, commit, dirty)
 
 Platforms:
   frontend | macos | macos-aarch64 | macos-x86_64 | windows | linux | android | ios | harmony
@@ -442,6 +444,48 @@ function handleRelease(positionals, flags) {
   );
 }
 
+function handleStatus() {
+  const versionFile = join(REPO_ROOT, 'VERSION');
+  const version = existsSync(versionFile)
+    ? readFileSync(versionFile, 'utf8').trim()
+    : '(missing VERSION)';
+
+  const branch = runCommand('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+    capture: true,
+    allowFailure: true,
+  });
+  const branchName = branch.status === 0 ? branch.stdout.trim() : '(detached)';
+
+  const sha = runCommand('git', ['rev-parse', '--short', 'HEAD'], {
+    capture: true,
+    allowFailure: true,
+  });
+  const shaShort = sha.status === 0 ? sha.stdout.trim() : '(unknown)';
+
+  const subject = runCommand('git', ['log', '-1', '--format=%s'], {
+    capture: true,
+    allowFailure: true,
+  });
+  const subjectLine = subject.status === 0 ? subject.stdout.trim() : '';
+
+  const dirty = runCommand('git', ['status', '--porcelain', '-uall'], {
+    capture: true,
+    allowFailure: true,
+  });
+  const dirtyCount =
+    dirty.status === 0
+      ? dirty.stdout.split('\n').filter((l) => l.trim()).length
+      : -1;
+
+  process.stdout.write(`OpenLess Build Status
+  Version:    ${version}
+  Branch:     ${branchName}
+  Commit:     ${shaShort}
+  Subject:    ${subjectLine}
+  Worktree:   ${dirtyCount > 0 ? `${dirtyCount} uncommitted file(s)` : 'clean'}
+`);
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   if (argv.length === 0 || argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
@@ -491,6 +535,9 @@ async function main() {
       break;
     case 'build':
       await handlePlatformBuild(positionals[1] || detectHostPlatform(), flags);
+      break;
+    case 'status':
+      handleStatus();
       break;
     default:
       await handlePlatformBuild(command, flags);
