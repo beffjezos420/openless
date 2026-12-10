@@ -75,7 +75,7 @@ Usage:
   ./build impact [options]                  Compute affected CI areas from Cargo & platform dependency graph
   ./build release <prepare|publish|...>     Release staging, signing consolidation, OSS mirror & Homebrew sync
   ./build cache <report|prune> [options]    Inspect or enforce the GitHub Actions cache budget
-  ./build status                            Show repository overview (version, branch, commit, dirty)
+  ./build status [--porcelain]             Show repository overview (version, branch, commit, dirty)
 
 Platforms:
   frontend | macos | macos-aarch64 | macos-x86_64 | windows | linux | android | ios | harmony
@@ -91,6 +91,7 @@ Common Options:
   --wait                        Wait for --cloud run completion
   --reuse                       Reuse available verified Linux cloud packages for the same branch and commit
   --download <dir>              Download artifacts after --cloud run finishes
+  --porcelain                   Machine-parseable key=value output (for status)
   --dry-run                     Print resolved commands without executing them
 `);
 }
@@ -444,7 +445,7 @@ function handleRelease(positionals, flags) {
   );
 }
 
-function handleStatus() {
+function handleStatus(flags) {
   const versionFile = join(REPO_ROOT, 'VERSION');
   const version = existsSync(versionFile)
     ? readFileSync(versionFile, 'utf8').trim()
@@ -462,6 +463,12 @@ function handleStatus() {
   });
   const shaShort = sha.status === 0 ? sha.stdout.trim() : '(unknown)';
 
+  const shaLong = runCommand('git', ['rev-parse', 'HEAD'], {
+    capture: true,
+    allowFailure: true,
+  });
+  const shaFull = shaLong.status === 0 ? shaLong.stdout.trim() : '';
+
   const subject = runCommand('git', ['log', '-1', '--format=%s'], {
     capture: true,
     allowFailure: true,
@@ -476,6 +483,19 @@ function handleStatus() {
     dirty.status === 0
       ? dirty.stdout.split('\n').filter((l) => l.trim()).length
       : -1;
+
+  const porcelain = asBool(flags.porcelain);
+  if (porcelain) {
+    process.stdout.write([
+      `version=${version}`,
+      `branch=${branchName}`,
+      `commit=${shaShort}`,
+      `commit_long=${shaFull}`,
+      `subject=${subjectLine}`,
+      `dirty_count=${dirtyCount}`,
+    ].join('\n') + '\n');
+    return;
+  }
 
   process.stdout.write(`OpenLess Build Status
   Version:    ${version}
@@ -537,7 +557,7 @@ async function main() {
       await handlePlatformBuild(positionals[1] || detectHostPlatform(), flags);
       break;
     case 'status':
-      handleStatus();
+      handleStatus(flags);
       break;
     default:
       await handlePlatformBuild(command, flags);
